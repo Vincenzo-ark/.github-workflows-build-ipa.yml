@@ -1,26 +1,72 @@
-
 name: Build VisionClaude IPA
 
 on:
   workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - "ClaudeVision/ios/**"
+      - ".github/workflows/build-ipa.yml"
+
+permissions:
+  contents: read
 
 jobs:
   build:
+    name: Build unsigned iPhone IPA
     runs-on: macos-26
+    timeout-minutes: 45
 
     steps:
-      - uses: actions/checkout@v4
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Install XcodeGen
-        run: brew install xcodegen
-
-      - name: Generate project
-        working-directory: ClaudeVision/ios
-        run: xcodegen generate
-
-      - name: Build app
-        working-directory: ClaudeVision/ios
+      - name: Select supported Xcode
+        shell: bash
         run: |
+          set -euo pipefail
+          xcode_app="/Applications/Xcode_26.6.app"
+          test -d "$xcode_app" || { echo "Expected Xcode 26.6 at $xcode_app"; ls -1 /Applications/Xcode*.app || true; exit 1; }
+          sudo xcode-select --switch "$xcode_app/Contents/Developer"
+          xcodebuild -version | tee Xcode-version.txt
+          xcodebuild -version | grep -q "Xcode 26.6"
+
+      - name: Install pinned XcodeGen
+        shell: bash
+        run: |
+          set -euo pipefail
+          brew install xcodegen
+          actual="$(xcodegen --version)"
+          echo "XcodeGen $actual"
+          test "$actual" = "2.49.0" || { echo "Expected XcodeGen 2.49.0"; exit 1; }
+
+      - name: Generate project and resolve pinned packages
+        working-directory: ClaudeVision/ios
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p logs
+          xcodegen generate 2>&1 | tee logs/xcodegen.log
+          xcodebuild -resolvePackageDependencies \
+            -project ClaudeVision.xcodeproj \
+            -scheme ClaudeVision 2>&1 | tee logs/package-resolution.log
+          resolved="$(find ClaudeVision.xcodeproj -name Package.resolved -print -quit)"
+          test -n "$resolved" || { echo "Xcode did not produce Package.resolved"; exit 1; }
+          python3 - "$resolved" <<'PY'
+          import json, sys
+          path = sys.argv[1]
+          data = json.load(open(path, encoding="utf-8"))
+          matches = [p for p in data.get("pins", []) if p.get("identity") == "meta-wearables-dat-ios"]
+          if len(matches) != 1 or matches[0].get("state", {}).get("version") != "1.1.1":
+              raise SystemExit(f"Expected Meta DAT 1.1.1 in {path}; got {matches!r}")
+          print(f"Verified Meta DAT {matches[0]['state']['version']} at {matches[0]['state']['revision']}")
+          PY
+
+      - name: Build for physical iPhone
+        working-directory: ClaudeVision/ios
+        shell: bash
+        run: |
+          set -o pipefail
           xcodebuild \
             -project ClaudeVision.xcodeproj \
             -scheme ClaudeVision \
@@ -28,19 +74,47 @@ jobs:
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
             -derivedDataPath build \
+            -arch arm64 \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
-            build
+            DEVELOPMENT_TEAM= \
+            META_APP_ID=0 \
+            META_CLIENT_TOKEN= \
+            build 2>&1 | tee logs/xcodebuild.log
 
-      - name: Create IPA
+      - name: Package and validate IPA
         working-directory: ClaudeVision/ios
+        shell: bash
         run: |
+          set -euo pipefail
+          app="build/Build/Products/Release-iphoneos/ClaudeVision.app"
+          test -d "$app" || { echo "Build did not create $app"; exit 1; }
+          rm -rf Payload VisionClaude.ipa
           mkdir -p Payload
-          cp -R build/Build/Products/Release-iphoneos/ClaudeVision.app Payload/
-          zip -qr VisionClaude.ipa Payload
+          ditto "$app" Payload/ClaudeVision.app
+          ditto -c -k --sequesterRsrc --keepParent Payload VisionClaude.ipa
+          python3 ../../scripts/validate_ipa.py VisionClaude.ipa | tee logs/ipa-validation.txt
+          cp "$(find ClaudeVision.xcodeproj -name Package.resolved -print -quit)" logs/Package.resolved
+          xcodebuild -version >> logs/ipa-validation.txt
 
       - name: Upload IPA
-        uses: actions/upload-artifact@v4
+        if: success()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: VisionClaude-IPA
           path: ClaudeVision/ios/VisionClaude.ipa
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+      - name: Preserve build diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: VisionClaude-build-diagnostics
+          path: |
+            Xcode-version.txt
+            ClaudeVision/ios/logs/
+            ClaudeVision/ios/ClaudeVision.xcodeproj/project.pbxproj
+          if-no-files-found: warn
+          retention-days: 14

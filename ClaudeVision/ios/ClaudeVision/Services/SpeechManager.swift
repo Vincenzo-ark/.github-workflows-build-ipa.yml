@@ -296,11 +296,13 @@ class SpeechManager: NSObject, ObservableObject {
     }
 
     /// Play TTS audio from a remote URL (used in channel mode where server generates TTS)
-    func playRemoteAudio(url: URL, completion: @escaping () -> Void) {
+    func playRemoteAudio(url: URL, authorizationToken: String, completion: @escaping () -> Void) {
         isSpeaking = true
         Task {
             do {
-                let (data, response) = try await URLSession.shared.data(from: url)
+                var request = URLRequest(url: url)
+                request.setValue("Bearer \(authorizationToken)", forHTTPHeaderField: "Authorization")
+                let (data, response) = try await URLSession.shared.data(for: request)
                 guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
                     print("[Speech] Remote audio fetch failed")
                     await MainActor.run { self.isSpeaking = false }

@@ -52,6 +52,10 @@ iPhone/Glasses  ──→  Channel Plugin  ──→  Claude Code (Opus)
 | iPhone (iOS 17+) | Physical device, USB cable |
 | Claude Code CLI | `npm install -g @anthropic-ai/claude-code` |
 
+### Windows 11
+
+You can run the channel server and Claude Code on Windows 11. The bundled interactive `setup.sh` installs the iOS toolchain and is macOS-only; use the [Windows 11 + WSL2 guide](../docs/windows-wsl2.md) for the server, Claude Code, local network and iPhone connection. The GitHub Actions workflow builds the iOS IPA on a hosted macOS runner, so a Mac is not required for this build path.
+
 ### Step 1: Clone and Setup
 
 ```bash
@@ -95,7 +99,7 @@ Open the dashboard in your browser:
 http://localhost:18790
 ```
 
-You'll see your **Channel Token**, your **Mac's IP address**, and copy buttons for both. The dashboard also lets you send messages to your phone, configure ElevenLabs TTS, and monitor activity.
+You'll see your **Channel Token**, this computer's LAN address, and copy buttons for both. On Windows + WSL2, follow the firewall and mirrored-networking steps in the [Windows guide](../docs/windows-wsl2.md). The dashboard also lets you send messages to your phone, configure ElevenLabs TTS, and monitor activity.
 
 ### Step 4: Connect Your Phone
 
@@ -103,7 +107,7 @@ Open the VisionClaude app on your iPhone, go to **Settings**, and enter:
 
 | Setting | Value |
 |---|---|
-| **Host** | Your Mac's IP (shown on dashboard) |
+| **Host** | This computer's LAN or Tailscale IP (shown on dashboard) |
 | **Port** | `18790` |
 | **Channel Token** | Copy from dashboard |
 
@@ -119,7 +123,7 @@ Point your camera at something and say *"What am I looking at?"* — Claude desc
 
 ### Vision
 - **iPhone camera** — 1920x1080 (1080p) @ 30fps, continuous autofocus
-- **Meta Ray-Ban glasses** — 1280x720 (720p) @ 30fps via DAT SDK
+- **Meta Ray-Ban glasses** — DAT camera stream at low resolution, 24fps; JPEG frames are sent to Claude at the configured interval
 - High-performance `CADisplayLink` renderer (smooth video, not snapshots)
 - 85% JPEG quality for accurate text/brand/object identification
 
@@ -137,9 +141,9 @@ Point your camera at something and say *"What am I looking at?"* — Claude desc
 </p>
 
 - Retro terminal UI with live status monitoring
-- Auto-detects and displays your Mac's IP
+- Auto-detects and displays this computer's LAN IP
 - One-click copy for token, IP, and all settings
-- Send messages to your phone from your Mac
+- Send messages to your phone from the server computer
 - Configure ElevenLabs API key directly
 - Activity log showing all inbound/outbound messages
 - Live client connection count
@@ -235,7 +239,7 @@ Restart the gateway after changes: `lsof -ti:18790 | xargs kill -9 && npm start`
 5. In VisionClaude: Settings → **Connect Glasses via Meta AI** → Approve
 6. Switch camera source to **Meta Ray-Ban**
 
-The DAT SDK is included via SPM from [facebook/meta-wearables-dat-ios](https://github.com/facebook/meta-wearables-dat-ios).
+The DAT SDK is pinned to 1.1.1 via SPM from [meta/meta-wearables-dat-ios](https://github.com/meta/meta-wearables-dat-ios). Camera streaming requires the Meta local-network entries and Hotspot Configuration / Wi-Fi information entitlements in the iOS target.
 
 By using the Wearables Device Access Toolkit, you agree to the [Meta Wearables Developer Terms](https://wearables.developer.meta.com/terms) and [Acceptable Use Policy](https://wearables.developer.meta.com/acceptable-use-policy).
 
