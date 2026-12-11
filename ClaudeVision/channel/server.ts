@@ -66,11 +66,7 @@ const CHANNEL_TOKEN = process.env.VISIONCLAUDE_TOKEN ?? loadOrCreateToken()
 function checkAuth(req: Request): boolean {
   // Check Authorization header: "Bearer <token>"
   const authHeader = req.headers.get('authorization')
-  if (authHeader === `Bearer ${CHANNEL_TOKEN}`) return true
-  // Check query param: ?token=<token>
-  const url = new URL(req.url)
-  if (url.searchParams.get('token') === CHANNEL_TOKEN) return true
-  return false
+  return authHeader === `Bearer ${CHANNEL_TOKEN}`
 }
 
 function unauthorized(): Response {
@@ -318,35 +314,38 @@ Bun.serve({
       return Response.json({ ips, preferred: ips[0] ?? 'unknown' })
     }
 
-    // ── Token endpoint (localhost only — so user can grab it) ────────
+    // ── Token endpoint (loopback only — never trust the Host header) ──
     if (url.pathname === '/token') {
-      const reqHost = req.headers.get('host') ?? ''
-      const isLocal = reqHost.startsWith('localhost') || reqHost.startsWith('127.0.0.1')
+      const peerAddress = server.requestIP(req)?.address
+      const isLocal = peerAddress === '127.0.0.1'
+        || peerAddress === '::1'
+        || peerAddress?.startsWith('::ffff:127.') === true
       if (!isLocal) {
         return Response.json({ error: 'token only available from localhost' }, { status: 403 })
       }
       return Response.json({ token: CHANNEL_TOKEN })
     }
 
-    // ── Serve files (TTS audio, attachments) ────────────────────────────
+    // ── Auth-protected endpoints ────────────────────────────────────────
+    if (['/upload', '/message', '/files/'].some(p => url.pathname.startsWith(p)) && !checkAuth(req)) {
+      return unauthorized()
+    }
+
+    // ── Serve private TTS audio and attachments ─────────────────────────
     if (url.pathname.startsWith('/files/')) {
       const f = url.pathname.slice(7)
-      if (f.includes('..') || f.includes('/')) return new Response('bad', { status: 400 })
+      if (!f || f.includes('..') || f.includes('/')) return new Response('bad', { status: 400 })
       try {
         return new Response(readFileSync(join(OUTBOX_DIR, f)), {
           headers: {
             'content-type': mime(extname(f).toLowerCase()),
-            'access-control-allow-origin': '*',
+            'cache-control': 'no-store',
+            'x-content-type-options': 'nosniff',
           },
         })
       } catch {
         return new Response('404', { status: 404 })
       }
-    }
-
-    // ── Auth-protected endpoints ────────────────────────────────────────
-    if (['/upload', '/message', '/files/'].some(p => url.pathname.startsWith(p)) && !checkAuth(req)) {
-      return unauthorized()
     }
 
     // ── Image upload from iOS app ───────────────────────────────────────
@@ -526,9 +525,11 @@ log(`   Health:    http://localhost:${PORT}/health`)
 log(`   Upload:    POST http://localhost:${PORT}/upload`)
 log(`   TTS:       ${ELEVENLABS_KEY ? '✅ ElevenLabs configured' : '❌ No ElevenLabs key'}`)
 log(``)
-log(`   🔐 Channel Token: ${CHANNEL_TOKEN}`)
 log(`   Dashboard:  http://localhost:${PORT}`)
 log(`   Enter token in iOS app → Settings → Channel Token`)
 
-// Auto-open dashboard in default browser
-Bun.spawn(['open', `http://localhost:${PORT}`], { stdout: 'ignore', stderr: 'ignore' })
+// Auto-open only on macOS, where the original setup expects a desktop browser.
+// WSL and headless Linux hosts should keep serving without a GUI command.
+if (process.platform === 'darwin') {
+  Bun.spawn(['open', `http://localhost:${PORT}`], { stdout: 'ignore', stderr: 'ignore' })
+}
