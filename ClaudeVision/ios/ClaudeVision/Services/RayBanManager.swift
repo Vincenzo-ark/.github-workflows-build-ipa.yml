@@ -238,7 +238,7 @@ final class RayBanManager: NSObject, ObservableObject, FrameSource {
     }
 
     private func observe(stream: Stream) {
-        streamStateToken = stream.statePublisher.listen { [weak self] state in
+        streamStateToken = stream.statePublisher.listen { [weak self] (state: StreamState) in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 switch state {
@@ -264,7 +264,7 @@ final class RayBanManager: NSObject, ObservableObject, FrameSource {
             }
         }
 
-        frameToken = stream.videoFramePublisher.listen { [weak self] frame in
+        frameToken = stream.videoFramePublisher.listen { [weak self] (frame: VideoFrame) in
             Task { @MainActor [weak self] in
                 guard let self, self.wantsStreaming, let image = frame.makeUIImage() else { return }
                 self.latestImage = image
@@ -276,7 +276,7 @@ final class RayBanManager: NSObject, ObservableObject, FrameSource {
             }
         }
 
-        streamErrorToken = stream.errorPublisher.listen { [weak self] error in
+        streamErrorToken = stream.errorPublisher.listen { [weak self] (error: StreamError) in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 let message = error.localizedDescription
