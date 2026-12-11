@@ -22,6 +22,7 @@ final class RayBanManager: NSObject, ObservableObject, FrameSource {
     @Published var hasActiveDevice = false
     @Published var registrationState = "unregistered"
     @Published private(set) var isRegistered = false
+    @Published private(set) var isUnregistering = false
 
     private let wearables = Wearables.shared
     private var deviceSelector: AutoDeviceSelector?
@@ -93,6 +94,19 @@ final class RayBanManager: NSObject, ObservableObject, FrameSource {
         } catch {
             connectionStatus = .error("Meta AI registration failed: \(error.localizedDescription)")
             print("[RayBan] Registration error: \(error)")
+        }
+    }
+
+    func unregister() async {
+        guard isRegistered, !isUnregistering else { return }
+        stop()
+        isUnregistering = true
+        defer { isUnregistering = false }
+        do {
+            try await wearables.startUnregistration()
+        } catch {
+            connectionStatus = .error("Meta AI disconnection failed: \(error.localizedDescription)")
+            print("[RayBan] Unregistration error: \(error)")
         }
     }
 

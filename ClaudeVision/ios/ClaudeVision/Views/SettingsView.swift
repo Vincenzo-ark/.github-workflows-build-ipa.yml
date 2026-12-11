@@ -13,6 +13,7 @@ struct SettingsView: View {
     @State private var testResult: String?
     @State private var isTesting = false
     @State private var showRayBanInstructions = false
+    @State private var showRayBanDisconnectConfirmation = false
     @State private var showAddCustomMode = false
 
     // Anthropic brand accent
@@ -51,6 +52,18 @@ struct SettingsView: View {
             }
             .sheet(isPresented: $showAddCustomMode) {
                 AddCustomModeView(modeManager: modeManager)
+            }
+            .confirmationDialog(
+                "Disconnect Meta AI registration?",
+                isPresented: $showRayBanDisconnectConfirmation,
+                titleVisibility: .visible
+            ) {
+                Button("Disconnect and Reset", role: .destructive) {
+                    Task { await rayBanManager.unregister() }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("This removes VisionClaude's wearable authorization in Meta AI. You can connect it again afterward.")
             }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -416,6 +429,23 @@ struct SettingsView: View {
                             .foregroundStyle(.tertiary)
                     }
                 }
+            }
+
+            if rayBanManager.isRegistered {
+                Button(role: .destructive) {
+                    showRayBanDisconnectConfirmation = true
+                } label: {
+                    HStack(spacing: 14) {
+                        settingIcon("link.circle", color: .red)
+                        Text(rayBanManager.isUnregistering ? "Disconnecting…" : "Disconnect and Reset Registration")
+                            .foregroundStyle(.red)
+                        Spacer()
+                        if rayBanManager.isUnregistering {
+                            ProgressView()
+                        }
+                    }
+                }
+                .disabled(rayBanManager.isUnregistering)
             }
 
             // Setup instructions
