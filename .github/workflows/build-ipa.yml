@@ -28,8 +28,9 @@ jobs:
           xcode_app="/Applications/Xcode_26.6.app"
           test -d "$xcode_app" || { echo "Expected Xcode 26.6 at $xcode_app"; ls -1 /Applications/Xcode*.app || true; exit 1; }
           sudo xcode-select --switch "$xcode_app/Contents/Developer"
-          xcodebuild -version | tee Xcode-version.txt
-          xcodebuild -version | grep -q "Xcode 26.6"
+          xcode_version="$(xcodebuild -version)"
+          printf '%s\n' "$xcode_version" | tee Xcode-version.txt
+          [[ "$xcode_version" == *"Xcode 26.6"* ]] || { echo "Expected Xcode 26.6"; exit 1; }
 
       - name: Install pinned XcodeGen
         shell: bash
