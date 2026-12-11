@@ -237,7 +237,7 @@ final class RayBanManager: NSObject, ObservableObject, FrameSource {
         }
     }
 
-    private func observe(stream: Stream) {
+    private func observe(stream: MWDATCamera.Stream) {
         streamStateToken = stream.statePublisher.listen { [weak self] (state: StreamState) in
             Task { @MainActor [weak self] in
                 guard let self else { return }
