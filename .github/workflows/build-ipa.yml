@@ -36,10 +36,19 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          brew install xcodegen
-          actual="$(xcodegen --version)"
+          version="2.49.0"
+          sha256="ae5598b33a19ad1e23e775d6648f97375c3529c970905f489358a21055b65e53"
+          install_dir="$RUNNER_TEMP/xcodegen-$version"
+          mkdir -p "$install_dir"
+          curl -fsSL --retry 3 --connect-timeout 20 \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/$version/xcodegen.zip" \
+            -o "$install_dir/xcodegen.zip"
+          echo "$sha256  $install_dir/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q -o "$install_dir/xcodegen.zip" -d "$install_dir"
+          echo "$install_dir/xcodegen/bin" >> "$GITHUB_PATH"
+          actual="$("$install_dir/xcodegen/bin/xcodegen" --version)"
           echo "XcodeGen $actual"
-          test "$actual" = "2.49.0" || { echo "Expected XcodeGen 2.49.0"; exit 1; }
+          test "$actual" = "$version" || { echo "Expected XcodeGen $version"; exit 1; }
 
       - name: Generate project and resolve pinned packages
         working-directory: ClaudeVision/ios
