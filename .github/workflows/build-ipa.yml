@@ -48,7 +48,7 @@ jobs:
           echo "$install_dir/xcodegen/bin" >> "$GITHUB_PATH"
           actual="$("$install_dir/xcodegen/bin/xcodegen" --version)"
           echo "XcodeGen $actual"
-          test "$actual" = "$version" || { echo "Expected XcodeGen $version"; exit 1; }
+          test "$actual" = "XcodeGen Version: $version" || { echo "Expected XcodeGen $version"; exit 1; }
 
       - name: Generate project and resolve pinned packages
         working-directory: ClaudeVision/ios
