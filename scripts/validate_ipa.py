@@ -18,7 +18,7 @@ def run(*args: str) -> str:
 
 
 def verify_arm64(binary: Path) -> None:
-    subprocess.run(["lipo", "-verify_arch", "arm64", str(binary)], check=True)
+    subprocess.run(["lipo", str(binary), "-verify_arch", "arm64"], check=True)
 
 
 def main() -> int:
