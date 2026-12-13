@@ -391,13 +391,21 @@ struct SettingsView: View {
 
                 Spacer()
 
-                if rayBanManager.hasActiveDevice {
+                if rayBanManager.hasEligibleDevice {
                     HStack(spacing: 4) {
                         Image(systemName: "checkmark.circle.fill")
                             .foregroundStyle(.green)
-                        Text("Paired")
+                        Text("Ready")
                             .font(.caption)
                             .foregroundStyle(.green)
+                    }
+                } else if rayBanManager.hasActiveDevice {
+                    HStack(spacing: 4) {
+                        ProgressView()
+                            .controlSize(.mini)
+                        Text("Linking")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                 }
             }
@@ -470,8 +478,12 @@ struct SettingsView: View {
             if activeFrameSource == .rayBan && !frameSourceStatus.isConnected {
                 if !rayBanManager.isRegistered {
                     Text("Tap 'Connect Glasses via Meta AI' to register. This will open the Meta AI app for approval.")
+                } else if !rayBanManager.hasActiveDevice {
+                    Text("Registered with Meta AI, but DAT has not discovered the glasses. Check Developer Mode, keep the glasses awake with the arms open, then retry.")
+                } else if !rayBanManager.hasEligibleDevice {
+                    Text("DAT has discovered the glasses and is waiting for their connection handshake. Keep them awake and nearby; VisionClaude will start the camera once the device becomes eligible.")
                 } else {
-                    Text("Registered but stream not active. Make sure glasses are powered on with hinges open, and Developer Mode is enabled.")
+                    Text("Glasses are ready. If the camera does not start, retry the stream and check camera permission in Meta AI.")
                 }
             } else {
                 Text("Pair your Meta Ray-Ban smart glasses to use their camera as a live video source.")

@@ -16,6 +16,7 @@ class SessionViewModel: ObservableObject {
     @Published var transcript: [TranscriptMessage] = []
     @Published var currentTranscription: String = ""
     @Published var isConnected: Bool = false
+    @Published private(set) var isVoiceConversationEnabled = false
     @Published var errorMessage: String?
     @Published var isProcessing: Bool = false
     @Published var connectionMode: ClaudeBridge.ConnectionMode = .channel
@@ -105,7 +106,7 @@ class SessionViewModel: ObservableObject {
                     self.state = .speaking
                     self.speechManager.playRemoteAudio(url: url, authorizationToken: self.config.channelToken) { [weak self] in
                         Task { @MainActor in
-                            guard let self, self.isConnected, self.state == .speaking else { return }
+                            guard let self, self.isConnected, self.isVoiceConversationEnabled, self.state == .speaking else { return }
                             self.startListening()
                         }
                     }
@@ -126,12 +127,17 @@ class SessionViewModel: ObservableObject {
                     self.errorMessage = nil
                     try? AudioSessionManager.shared.configureForVoiceChat()
                     self.startActiveFrameSource()
+                    self.isVoiceConversationEnabled = true
+                    self.startListening()
                 }
             }
         }
 
         bridge.onDisconnect = { [weak self] in
             Task { @MainActor in
+                self?.isVoiceConversationEnabled = false
+                self?.speechManager.stopListening()
+                self?.speechManager.stopSpeaking()
                 self?.state = .disconnected
             }
         }
@@ -206,6 +212,7 @@ class SessionViewModel: ObservableObject {
     }
 
     func disconnect() {
+        isVoiceConversationEnabled = false
         speechManager.stopListening()
         speechManager.stopSpeaking()
         cameraManager.stop()
@@ -269,17 +276,21 @@ class SessionViewModel: ObservableObject {
         print("[Session] Speaking interrupted by user — resuming listening")
         // Brief delay for audio session to settle after stopping playback
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-            self?.startListening()
+            guard let self, self.isVoiceConversationEnabled, self.isConnected else { return }
+            self.startListening()
         }
     }
 
     // MARK: - Voice
 
     func toggleListening() {
-        if speechManager.isListening {
+        if isVoiceConversationEnabled {
+            isVoiceConversationEnabled = false
             speechManager.stopListening()
+            speechManager.stopSpeaking()
             state = .idle
         } else {
+            isVoiceConversationEnabled = true
             startListening()
         }
     }
@@ -293,6 +304,8 @@ class SessionViewModel: ObservableObject {
             state = .listening
             errorMessage = nil
         } catch {
+            isVoiceConversationEnabled = false
+            state = .idle
             errorMessage = "Mic: \(error.localizedDescription)"
         }
     }
@@ -395,7 +408,7 @@ class SessionViewModel: ObservableObject {
             .first()
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
-                guard let self, self.isConnected, self.state == .speaking else { return }
+                guard let self, self.isConnected, self.isVoiceConversationEnabled, self.state == .speaking else { return }
                 self.startListening()
             }
             .store(in: &cancellables)

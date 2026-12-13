@@ -20,6 +20,7 @@ final class RayBanManager: NSObject, ObservableObject, FrameSource {
 
     @Published var glassesName = "Not Connected"
     @Published var hasActiveDevice = false
+    @Published var hasEligibleDevice = false
     @Published var registrationState = "unregistered"
     @Published private(set) var isRegistered = false
     @Published private(set) var isUnregistering = false
@@ -71,6 +72,7 @@ final class RayBanManager: NSObject, ObservableObject, FrameSource {
                 guard let self, !Task.isCancelled else { return }
                 self.hasActiveDevice = !devices.isEmpty
                 self.glassesName = devices.isEmpty ? "No Device" : "Ray-Ban Meta"
+                if devices.isEmpty { self.hasEligibleDevice = false }
                 if !devices.isEmpty, self.wantsStreaming, self.deviceSession == nil {
                     self.scheduleReconnect()
                 }
@@ -160,8 +162,11 @@ final class RayBanManager: NSObject, ObservableObject, FrameSource {
             guard wantsStreaming else { return }
 
             let selector = AutoDeviceSelector(wearables: wearables)
-            let session = try wearables.createSession(deviceSelector: selector)
             deviceSelector = selector
+            try await waitForEligibleDevice(using: selector)
+            guard wantsStreaming else { return }
+
+            let session = try wearables.createSession(deviceSelector: selector)
             deviceSession = session
             observe(session: session)
 
@@ -169,6 +174,7 @@ final class RayBanManager: NSObject, ObservableObject, FrameSource {
             // until the session publishes `.started`.
             try session.start()
         } catch {
+            hasEligibleDevice = false
             connectionStatus = .error(error.localizedDescription)
             print("[RayBan] Session setup error: \(error)")
             deviceSession?.stop()
@@ -180,6 +186,37 @@ final class RayBanManager: NSObject, ObservableObject, FrameSource {
                 // in Meta AI; do not reopen the permission handoff on a timer.
                 wantsStreaming = false
             }
+        }
+    }
+
+    private func waitForEligibleDevice(using selector: AutoDeviceSelector) async throws {
+        connectionStatus = .connecting
+        hasEligibleDevice = false
+
+        let isEligible = try await withThrowingTaskGroup(of: Bool.self) { group in
+            group.addTask { @MainActor in
+                for await deviceIdentifier in selector.activeDeviceStream() {
+                    try Task.checkCancellation()
+                    if deviceIdentifier != nil {
+                        self.hasEligibleDevice = true
+                        return true
+                    }
+                }
+                return false
+            }
+            group.addTask {
+                try await Task.sleep(for: .seconds(20))
+                return false
+            }
+
+            let result = try await group.next() ?? false
+            group.cancelAll()
+            return result
+        }
+
+        guard isEligible else {
+            hasEligibleDevice = false
+            throw RayBanError.noEligibleDevice
         }
     }
 
@@ -359,6 +396,7 @@ final class RayBanManager: NSObject, ObservableObject, FrameSource {
 private enum RayBanError: LocalizedError {
     case cameraPermissionDenied
     case cameraUnavailable
+    case noEligibleDevice
 
     var errorDescription: String? {
         switch self {
@@ -366,6 +404,8 @@ private enum RayBanError: LocalizedError {
             return "Camera permission was denied in Meta AI."
         case .cameraUnavailable:
             return "Meta Wearables could not create a camera for this session."
+        case .noEligibleDevice:
+            return "Meta AI has registered VisionClaude, but DAT has not found an eligible glasses connection yet. Keep the glasses awake with the arms open, keep Bluetooth enabled, and retry."
         }
     }
 }

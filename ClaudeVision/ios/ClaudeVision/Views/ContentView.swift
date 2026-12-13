@@ -548,13 +548,20 @@ struct ContentView: View {
                             .tint(.white)
                             .scaleEffect(1.1)
                     } else {
-                        Image(systemName: micButtonIcon)
-                            .font(.system(size: 26, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .contentTransition(.symbolEffect(.replace))
+                        VStack(spacing: 2) {
+                            Image(systemName: micButtonIcon)
+                                .font(.system(size: 24, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .contentTransition(.symbolEffect(.replace))
+                            Text(viewModel.isVoiceConversationEnabled ? "LIVE" : "VOICE")
+                                .font(.system(size: 8, weight: .bold, design: .rounded))
+                                .tracking(0.7)
+                                .foregroundStyle(.white.opacity(0.9))
+                        }
                     }
                 }
             }
+            .accessibilityLabel(voiceButtonAccessibilityLabel)
             .frame(maxWidth: .infinity)
 
             // Source toggle
@@ -632,6 +639,13 @@ struct ContentView: View {
         case .disconnected: return "wifi.slash"
         default: return "mic"
         }
+    }
+
+    private var voiceButtonAccessibilityLabel: String {
+        if viewModel.state == .speaking && viewModel.isVoiceConversationEnabled {
+            return "Interrupt Claude"
+        }
+        return viewModel.isVoiceConversationEnabled ? "End voice conversation" : "Start voice conversation"
     }
 
     private var frameSourceColor: Color {
