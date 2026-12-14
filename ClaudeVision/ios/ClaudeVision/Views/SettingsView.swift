@@ -422,7 +422,7 @@ struct SettingsView: View {
                 if rayBanManager.isRegistered && !rayBanManager.isRunning {
                     Button("Retry glasses camera") { rayBanManager.retryVideo() }
                 }
-                Text("Start video first. Tap VOICE to talk using the iPhone microphone.")
+                Text("Build 4 · Bluetooth Classic. Avvia il video, poi tocca VOICE per parlare con il microfono dell’iPhone.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
 

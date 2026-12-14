@@ -301,7 +301,7 @@ final class RayBanManager: NSObject, ObservableObject, FrameSource {
             let config = StreamConfiguration(
                 videoCodec: VideoCodec.raw,
                 resolution: StreamingResolution.low,
-                frameRate: 24
+                frameRate: 7 // Reduce bandwidth on Bluetooth Classic.
             )
             guard let camera = try session.addCamera(config: config) else {
                 throw RayBanError.cameraUnavailable
