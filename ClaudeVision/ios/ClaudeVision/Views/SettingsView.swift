@@ -5,7 +5,7 @@ struct SettingsView: View {
     @Binding var activeFrameSource: FrameSourceType
     let isConnected: Bool
     let frameSourceStatus: FrameSourceStatus
-    let rayBanManager: RayBanManager
+    @ObservedObject var rayBanManager: RayBanManager
     @ObservedObject var modeManager: ModeManager
     let onConnect: () -> Void
     let onConnectGlasses: () -> Void
@@ -13,6 +13,7 @@ struct SettingsView: View {
     @State private var testResult: String?
     @State private var isTesting = false
     @State private var showRayBanInstructions = false
+    @State private var showRayBanDisconnectConfirmation = false
     @State private var showAddCustomMode = false
 
     // Anthropic brand accent
@@ -51,6 +52,18 @@ struct SettingsView: View {
             }
             .sheet(isPresented: $showAddCustomMode) {
                 AddCustomModeView(modeManager: modeManager)
+            }
+            .confirmationDialog(
+                "Disconnect Meta AI registration?",
+                isPresented: $showRayBanDisconnectConfirmation,
+                titleVisibility: .visible
+            ) {
+                Button("Disconnect and Reset", role: .destructive) {
+                    Task { await rayBanManager.unregister() }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("This removes VisionClaude's wearable authorization in Meta AI. You can connect it again afterward.")
             }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -378,17 +391,40 @@ struct SettingsView: View {
 
                 Spacer()
 
-                if rayBanManager.hasActiveDevice {
+                if rayBanManager.hasEligibleDevice {
                     HStack(spacing: 4) {
                         Image(systemName: "checkmark.circle.fill")
                             .foregroundStyle(.green)
-                        Text("Paired")
+                        Text("Ready")
                             .font(.caption)
                             .foregroundStyle(.green)
+                    }
+                } else if rayBanManager.hasActiveDevice {
+                    HStack(spacing: 4) {
+                        ProgressView()
+                            .controlSize(.mini)
+                        Text("Linking")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                 }
             }
             .padding(.vertical, 2)
+
+            if activeFrameSource == .rayBan {
+                LabeledContent("Session", value: rayBanManager.sessionPhase)
+                LabeledContent("Video", value: rayBanManager.videoPhase)
+                LabeledContent("Frames", value: String(rayBanManager.frameCount))
+                if let issue = rayBanManager.lastIssue {
+                    Text("Last error: " + issue).font(.footnote).foregroundStyle(.orange)
+                        .textSelection(.enabled)
+                }
+                if rayBanManager.isRegistered && !rayBanManager.isRunning {
+                    Button("Retry glasses camera") { rayBanManager.retryVideo() }
+                }
+                Text("Build 4 · Bluetooth Classic. Avvia il video, poi tocca VOICE per parlare con il microfono dell’iPhone.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
 
             // Registration status
             HStack(spacing: 14) {
@@ -418,6 +454,23 @@ struct SettingsView: View {
                 }
             }
 
+            if rayBanManager.isRegistered {
+                Button(role: .destructive) {
+                    showRayBanDisconnectConfirmation = true
+                } label: {
+                    HStack(spacing: 14) {
+                        settingIcon("link.circle", color: .red)
+                        Text(rayBanManager.isUnregistering ? "Disconnecting…" : "Disconnect and Reset Registration")
+                            .foregroundStyle(.red)
+                        Spacer()
+                        if rayBanManager.isUnregistering {
+                            ProgressView()
+                        }
+                    }
+                }
+                .disabled(rayBanManager.isUnregistering)
+            }
+
             // Setup instructions
             Button {
                 showRayBanInstructions = true
@@ -440,8 +493,12 @@ struct SettingsView: View {
             if activeFrameSource == .rayBan && !frameSourceStatus.isConnected {
                 if !rayBanManager.isRegistered {
                     Text("Tap 'Connect Glasses via Meta AI' to register. This will open the Meta AI app for approval.")
+                } else if !rayBanManager.hasActiveDevice {
+                    Text("Registered with Meta AI, but DAT has not discovered the glasses. Check Developer Mode, keep the glasses awake with the arms open, then retry.")
+                } else if !rayBanManager.hasEligibleDevice {
+                    Text("DAT has discovered the glasses and is waiting for their connection handshake. Keep them awake and nearby; VisionClaude will start the camera once the device becomes eligible.")
                 } else {
-                    Text("Registered but stream not active. Make sure glasses are powered on with hinges open, and Developer Mode is enabled.")
+                    Text("Glasses are ready. If the camera does not start, retry the stream and check camera permission in Meta AI.")
                 }
             } else {
                 Text("Pair your Meta Ray-Ban smart glasses to use their camera as a live video source.")
