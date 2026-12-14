@@ -4,6 +4,8 @@ import AVFoundation
 class AudioSessionManager {
     static let shared = AudioSessionManager()
 
+    var usePhoneMic = false
+
     private init() {
         setupNotifications()
     }
@@ -11,6 +13,13 @@ class AudioSessionManager {
     /// Configure for voice chat with Bluetooth mic support (Meta Ray-Ban glasses)
     func configureForVoiceChat() throws {
         let session = AVAudioSession.sharedInstance()
+
+        if usePhoneMic {
+            try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothA2DP])
+            try session.setActive(true)
+            try session.setPreferredInput(session.availableInputs?.first { $0.portType == .builtInMic })
+            return
+        }
 
         // .allowBluetooth = HFP (Hands-Free Profile) — enables Bluetooth MIC INPUT
         // .allowBluetoothA2DP = A2DP — high-quality Bluetooth OUTPUT only
@@ -29,6 +38,7 @@ class AudioSessionManager {
 
     /// Route audio input to Bluetooth mic (glasses) if available
     func routeToBluetoothMicIfAvailable() {
+        guard !usePhoneMic else { return }
         let session = AVAudioSession.sharedInstance()
         guard let availableInputs = session.availableInputs else {
             print("[Audio] No available inputs found")

@@ -106,8 +106,8 @@ class SessionViewModel: ObservableObject {
                     self.state = .speaking
                     self.speechManager.playRemoteAudio(url: url, authorizationToken: self.config.channelToken) { [weak self] in
                         Task { @MainActor in
-                            guard let self, self.isConnected, self.isVoiceConversationEnabled, self.state == .speaking else { return }
-                            self.startListening()
+                            guard let self, self.isConnected, self.state == .speaking else { return }
+                            if self.isVoiceConversationEnabled { self.startListening() } else { self.state = .idle }
                         }
                     }
                 } else {
@@ -125,10 +125,8 @@ class SessionViewModel: ObservableObject {
                 if status == "connected" {
                     self.state = .idle
                     self.errorMessage = nil
-                    try? AudioSessionManager.shared.configureForVoiceChat()
                     self.startActiveFrameSource()
-                    self.isVoiceConversationEnabled = true
-                    self.startListening()
+                    // Voice opens only on an explicit tap, so DAT can start without HFP.
                 }
             }
         }
@@ -232,22 +230,12 @@ class SessionViewModel: ObservableObject {
         cameraManager.stop()
         rayBanManager.stop()
 
-        if activeFrameSource == .rayBan {
-            // Reconfigure audio session for Bluetooth, then route mic
-            try? AudioSessionManager.shared.configureForVoiceChat()
-            // Retry mic routing after DAT SDK has had time to set up streaming
-            // The SDK may reset the audio route when it starts
-            for delay in [0.5, 1.5, 3.0] {
-                DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                    AudioSessionManager.shared.routeToBluetoothMicIfAvailable()
-                }
-            }
-            if isConnected && !speechManager.isListening {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
-                    self?.startListening()
-                }
-            }
-        }
+        isVoiceConversationEnabled = false
+        speechManager.stopListening()
+        speechManager.stopSpeaking()
+        AudioSessionManager.shared.usePhoneMic = activeFrameSource == .rayBan
+        AudioSessionManager.shared.deactivate()
+        if !isProcessing { state = isConnected ? .idle : .disconnected }
         startActiveFrameSource()
     }
 
@@ -273,6 +261,7 @@ class SessionViewModel: ObservableObject {
 
     func interruptSpeaking() {
         speechManager.stopSpeaking()
+        if !isVoiceConversationEnabled { state = .idle; return }
         print("[Session] Speaking interrupted by user — resuming listening")
         // Brief delay for audio session to settle after stopping playback
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
@@ -296,6 +285,7 @@ class SessionViewModel: ObservableObject {
     }
 
     func startListening() {
+        guard isVoiceConversationEnabled else { return }
         if speechManager.isSpeaking {
             speechManager.stopSpeaking()
         }
@@ -317,7 +307,8 @@ class SessionViewModel: ObservableObject {
 
         speechManager.onSpeechPause = { [weak self] text in
             Task { @MainActor in
-                await self?.handleUserSpeech(text)
+                guard let self, self.isVoiceConversationEnabled else { return }
+                await self.handleUserSpeech(text)
             }
         }
 
@@ -350,7 +341,7 @@ class SessionViewModel: ObservableObject {
 
         // Prepend mode system prompt as context
         let modeContext = modeManager.activeMode.systemPrompt
-        let fullText = "[Mode: \(modeManager.activeMode.name)] \(modeContext)\n\nUser: \(text)"
+        let fullText = "[Mode: \(modeManager.activeMode.name)] \(modeContext)\n\nRispondi sempre in italiano naturale, anche nelle modalità specialistiche. Usa frasi brevi adatte alla lettura ad alta voce. Mantieni in originale solo nomi, codici, citazioni e testi da trascrivere o tradurre. Se manca un'immagine, non inventare ciò che vedi.\n\nUtente: \(text)"
 
         // Grab latest frame
         var image: Data?
@@ -408,8 +399,8 @@ class SessionViewModel: ObservableObject {
             .first()
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
-                guard let self, self.isConnected, self.isVoiceConversationEnabled, self.state == .speaking else { return }
-                self.startListening()
+                guard let self, self.isConnected, self.state == .speaking else { return }
+                if self.isVoiceConversationEnabled { self.startListening() } else { self.state = .idle }
             }
             .store(in: &cancellables)
     }

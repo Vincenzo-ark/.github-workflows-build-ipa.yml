@@ -5,7 +5,7 @@ struct SettingsView: View {
     @Binding var activeFrameSource: FrameSourceType
     let isConnected: Bool
     let frameSourceStatus: FrameSourceStatus
-    let rayBanManager: RayBanManager
+    @ObservedObject var rayBanManager: RayBanManager
     @ObservedObject var modeManager: ModeManager
     let onConnect: () -> Void
     let onConnectGlasses: () -> Void
@@ -410,6 +410,21 @@ struct SettingsView: View {
                 }
             }
             .padding(.vertical, 2)
+
+            if activeFrameSource == .rayBan {
+                LabeledContent("Session", value: rayBanManager.sessionPhase)
+                LabeledContent("Video", value: rayBanManager.videoPhase)
+                LabeledContent("Frames", value: String(rayBanManager.frameCount))
+                if let issue = rayBanManager.lastIssue {
+                    Text("Last error: " + issue).font(.footnote).foregroundStyle(.orange)
+                        .textSelection(.enabled)
+                }
+                if rayBanManager.isRegistered && !rayBanManager.isRunning {
+                    Button("Retry glasses camera") { rayBanManager.retryVideo() }
+                }
+                Text("Start video first. Tap VOICE to talk using the iPhone microphone.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
 
             // Registration status
             HStack(spacing: 14) {

@@ -129,7 +129,7 @@ class SpeechManager: NSObject, ObservableObject {
     @Published var isSpeaking: Bool = false
 
     // STT
-    private let speechRecognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
+    private let speechRecognizer = SFSpeechRecognizer(locale: Locale(identifier: "it-IT"))
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
     private let audioEngine = AVAudioEngine()
@@ -195,7 +195,7 @@ class SpeechManager: NSObject, ObservableObject {
         stopListening()
 
         // Reconfigure audio session for recording
-        try? AudioSessionManager.shared.configureForVoiceChat()
+        try AudioSessionManager.shared.configureForVoiceChat()
 
         // Reset audio engine to pick up current route (iPhone mic vs Bluetooth)
         audioEngine.reset()
@@ -350,11 +350,12 @@ class SpeechManager: NSObject, ObservableObject {
 
     private func speakWithApple(_ text: String) {
         let utterance = AVSpeechUtterance(string: text)
-        utterance.voice = AVSpeechSynthesisVoice(language: "en-US")
+        let language = "it-IT"
+        utterance.voice = AVSpeechSynthesisVoice(language: language)
         utterance.rate = AVSpeechUtteranceDefaultSpeechRate
 
         if let premiumVoice = AVSpeechSynthesisVoice.speechVoices().first(where: {
-            $0.language == "en-US" && $0.quality == .enhanced
+            $0.language == language && $0.quality == .enhanced
         }) {
             utterance.voice = premiumVoice
         }

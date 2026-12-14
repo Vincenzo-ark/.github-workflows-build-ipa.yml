@@ -21,6 +21,15 @@ final class RayBanManager: NSObject, ObservableObject, FrameSource {
     @Published var glassesName = "Not Connected"
     @Published var hasActiveDevice = false
     @Published var hasEligibleDevice = false
+    @Published private(set) var sessionPhase = "Idle"
+    @Published private(set) var videoPhase = "Idle"
+    @Published private(set) var lastIssue: String?
+    private var streamID = UUID()
+
+    func retryVideo() {
+        stop()
+        do { try start() } catch { lastIssue = error.localizedDescription }
+    }
     @Published var registrationState = "unregistered"
     @Published private(set) var isRegistered = false
     @Published private(set) var isUnregistering = false
@@ -123,6 +132,8 @@ final class RayBanManager: NSObject, ObservableObject, FrameSource {
             return
         }
 
+        lastIssue = nil
+        frameCount = 0
         wantsStreaming = true
         stoppingByRequest = false
         reconnectAttempt = 0
@@ -135,6 +146,7 @@ final class RayBanManager: NSObject, ObservableObject, FrameSource {
         startTask = Task { @MainActor [weak self] in
             guard let self else { return }
             await self.startSessionAndCamera()
+            guard !Task.isCancelled else { return }
             self.startTask = nil
             if self.wantsStreaming, self.deviceSession == nil {
                 self.scheduleReconnect()
@@ -151,7 +163,9 @@ final class RayBanManager: NSObject, ObservableObject, FrameSource {
         }
 
         do {
+            sessionPhase = "Camera permission"
             let permission = try await wearables.checkPermissionStatus(.camera)
+            guard !Task.isCancelled else { return }
             if permission != .granted {
                 let requestedPermission = try await wearables.requestPermission(.camera)
                 guard requestedPermission == .granted else {
@@ -159,13 +173,15 @@ final class RayBanManager: NSObject, ObservableObject, FrameSource {
                 }
             }
 
-            guard wantsStreaming else { return }
+            guard wantsStreaming, !Task.isCancelled else { return }
 
+            sessionPhase = "Finding glasses"
             let selector = AutoDeviceSelector(wearables: wearables)
             deviceSelector = selector
             try await waitForEligibleDevice(using: selector)
-            guard wantsStreaming else { return }
+            guard wantsStreaming, !Task.isCancelled else { return }
 
+            sessionPhase = "Opening session"
             let session = try wearables.createSession(deviceSelector: selector)
             deviceSession = session
             observe(session: session)
@@ -174,6 +190,8 @@ final class RayBanManager: NSObject, ObservableObject, FrameSource {
             // until the session publishes `.started`.
             try session.start()
         } catch {
+            guard !Task.isCancelled else { return }
+            lastIssue = "Session: " + error.localizedDescription
             hasEligibleDevice = false
             connectionStatus = .error(error.localizedDescription)
             print("[RayBan] Session setup error: \(error)")
@@ -228,9 +246,10 @@ final class RayBanManager: NSObject, ObservableObject, FrameSource {
             }
         }
 
-        sessionErrorToken = session.errorPublisher.listen { [weak self] error in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
+        sessionErrorToken = session.errorPublisher.listen { [weak self, weak session] error in
+            Task { @MainActor [weak self, weak session] in
+                guard let self, let session, self.deviceSession === session else { return }
+                self.lastIssue = "Session: " + error.localizedDescription
                 let message = error.localizedDescription
                 self.connectionStatus = .error(message)
                 print("[RayBan] Device session error: \(message)")
@@ -239,6 +258,15 @@ final class RayBanManager: NSObject, ObservableObject, FrameSource {
     }
 
     private func handle(sessionState state: DeviceSessionState, session: DeviceSession) {
+        sessionPhase = switch state {
+        case .idle: "Idle"
+        case .starting: "Starting"
+        case .started: "Started"
+        case .paused: "Paused"
+        case .stopping: "Stopping"
+        case .stopped: "Stopped"
+        @unknown default: "Unknown"
+        }
         switch state {
         case .idle, .starting, .stopping:
             connectionStatus = .connecting
@@ -250,6 +278,7 @@ final class RayBanManager: NSObject, ObservableObject, FrameSource {
             connectionStatus = .connecting
         case .stopped:
             isRunning = false
+            hasEligibleDevice = false
             detachCamera()
             deviceSession = nil
             deviceSelector = nil
@@ -278,20 +307,33 @@ final class RayBanManager: NSObject, ObservableObject, FrameSource {
                 throw RayBanError.cameraUnavailable
             }
 
+            videoPhase = "Starting camera"
             self.camera = camera
             observe(stream: camera.stream)
             camera.stream.start()
         } catch {
             connectionStatus = .error(error.localizedDescription)
+            lastIssue = "Camera: " + error.localizedDescription
             print("[RayBan] Camera setup error: \(error)")
             session.stop()
         }
     }
 
     private func observe(stream: MWDATCamera.Stream) {
+        let id = UUID()
+        streamID = id
         streamStateToken = stream.statePublisher.listen { [weak self] (state: StreamState) in
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self, self.streamID == id else { return }
+                self.videoPhase = switch state {
+                case .starting: "Starting"
+                case .waitingForDevice: "Waiting for device"
+                case .streaming: "Streaming"
+                case .paused: "Paused"
+                case .stopping: "Stopping"
+                case .stopped: "Stopped"
+                @unknown default: "Unknown"
+                }
                 switch state {
                 case .streaming:
                     self.isRunning = true
@@ -304,6 +346,8 @@ final class RayBanManager: NSObject, ObservableObject, FrameSource {
                     self.isRunning = false
                     self.connectionStatus = .connecting
                 case .stopped:
+                    self.camera?.stop()
+                    self.detachCamera()
                     self.isRunning = false
                     if self.wantsStreaming {
                         self.connectionStatus = .connecting
@@ -317,7 +361,7 @@ final class RayBanManager: NSObject, ObservableObject, FrameSource {
 
         frameToken = stream.videoFramePublisher.listen { [weak self] (frame: VideoFrame) in
             Task { @MainActor [weak self] in
-                guard let self, self.wantsStreaming, let image = frame.makeUIImage() else { return }
+                guard let self, self.streamID == id, self.wantsStreaming, let image = frame.makeUIImage() else { return }
                 self.latestImage = image
                 self.frameCount += 1
                 let now = Date()
@@ -329,7 +373,8 @@ final class RayBanManager: NSObject, ObservableObject, FrameSource {
 
         streamErrorToken = stream.errorPublisher.listen { [weak self] (error: StreamError) in
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self, self.streamID == id else { return }
+                self.lastIssue = "Video: " + error.localizedDescription
                 let message = error.localizedDescription
                 self.connectionStatus = .error(message)
                 self.isRunning = false
@@ -353,6 +398,9 @@ final class RayBanManager: NSObject, ObservableObject, FrameSource {
 
     func stop() {
         wantsStreaming = false
+        hasEligibleDevice = false
+        sessionPhase = "Idle"
+        videoPhase = "Idle"
         stoppingByRequest = true
         startTask?.cancel()
         startTask = nil
@@ -376,6 +424,10 @@ final class RayBanManager: NSObject, ObservableObject, FrameSource {
     }
 
     private func detachCamera() {
+        streamID = UUID()
+        latestFrame = nil
+        latestImage = nil
+        lastCaptureTime = .distantPast
         streamStateToken = nil
         frameToken = nil
         streamErrorToken = nil
